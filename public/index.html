@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pulsar OS Notices · Panel de Control</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div style="display:flex;align-items:center;gap:0.85rem;">
+        <img src="https://hosted.inled.es/inled-logo-full.png" alt="Inled" style="height:32px;" />
+        <div>
+          <h1 style="font-size:1.15rem;font-weight:700;">Pulsar OS Notices</h1>
+          <p style="font-size:0.8rem;color:var(--muted);">Avisos globales emergentes, analíticas y segmentación por clic</p>
+        </div>
+      </div>
+      <button id="logout-btn" class="btn btn-secondary btn-sm">Cerrar sesión</button>
+    </header>
+
+    <!-- Composer Card -->
+    <section class="card" style="padding:1.5rem;margin-bottom:1.75rem;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;">
+        <h2 style="font-size:1rem;font-weight:700;" id="composer-title">Nuevo aviso global</h2>
+        <button id="reset-composer" class="btn btn-secondary btn-sm hidden">Cancelar segmentación</button>
+      </div>
+
+      <form id="notice-form" style="display:flex;flex-direction:column;gap:1rem;">
+        <div class="grid-2">
+          <div class="form-group">
+            <label for="title">Título del popup</label>
+            <input id="title" required placeholder="Ej: Actualización importante de seguridad disponible" />
+          </div>
+          <div class="form-group">
+            <label for="image_url">URL de imagen superior (opcional)</label>
+            <input id="image_url" placeholder="https://hosted.inled.es/..." />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="markdown_body">Mensaje (Markdown: **negrita**, *cursiva*, `código`, [enlace](https://...), listas)</label>
+          <textarea id="markdown_body" rows="4" required placeholder="Hay una **actualización crítica** lista para instalar en Pulsar OS.&#10;&#10;- Mejora de estabilidad en el kernel&#10;- Parche de seguridad"></textarea>
+        </div>
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label for="branch">Rama objetivo</label>
+            <select id="branch">
+              <option value="all">Todas (stable + unstable)</option>
+              <option value="stable">Solo stable</option>
+              <option value="unstable">Solo unstable</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="expires_hours">Caducidad en horas (vacío = sin caducidad)</label>
+            <input id="expires_hours" type="number" min="1" placeholder="Ej: 168 (7 días)" />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label for="target_type">Segmentación de destinatarios</label>
+            <select id="target_type">
+              <option value="all">Todos los equipos Pulsar OS</option>
+              <option value="not_clicked">Repetir solo a quienes NO han clicado</option>
+              <option value="clicked_action">Solo a quienes clicaron una acción concreta</option>
+            </select>
+          </div>
+          <div class="form-group" id="segment-ref-group">
+            <label for="target_notice_id">Aviso previo de referencia (ID) + acción opcional</label>
+            <div style="display:flex;gap:0.5rem;">
+              <input id="target_notice_id" placeholder="ID aviso previo" />
+              <input id="target_action_id" placeholder="ID acción (opcional)" />
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <label style="font-size:0.8125rem;font-weight:600;color:#334155;">Botones de acción en el popup</label>
+            <button type="button" id="add-action-btn" class="btn btn-secondary btn-sm">+ Añadir botón</button>
+          </div>
+          <div id="actions-list"></div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:0.75rem;margin-top:0.5rem;">
+          <button type="submit" class="btn btn-primary">Publicar aviso</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Published Notices & Analytics -->
+    <section>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.85rem;">
+        <h2 style="font-size:1rem;font-weight:700;">Avisos publicados y analíticas</h2>
+        <button id="refresh-btn" class="btn btn-secondary btn-sm">Actualizar</button>
+      </div>
+      <div id="notices-container" style="display:flex;flex-direction:column;gap:1rem;"></div>
+    </section>
+  </div>
+
+  <script>
+    const actionsList = document.getElementById("actions-list");
+    const targetTypeEl = document.getElementById("target_type");
+    const targetNoticeEl = document.getElementById("target_notice_id");
+    const targetActionEl = document.getElementById("target_action_id");
+    const composerTitle = document.getElementById("composer-title");
+    const resetComposerBtn = document.getElementById("reset-composer");
+
+    function addActionRow(preset = {}) {
+      const row = document.createElement("div");
+      row.className = "action-row";
+      row.innerHTML = `
+        <input class="act-id" placeholder="ID (ej: update_now)" value="${preset.id || ""}" required />
+        <input class="act-label" placeholder="Texto botón" value="${preset.label || ""}" required />
+        <select class="act-type">
+          <option value="run_update" ${preset.action_type === "run_update" ? "selected" : ""}>Ejecutar pulsaros-update</option>
+          <option value="open_url" ${preset.action_type === "open_url" ? "selected" : ""}>Abrir URL</option>
+          <option value="open_app" ${preset.action_type === "open_app" ? "selected" : ""}>Abrir app</option>
+          <option value="dismiss" ${preset.action_type === "dismiss" ? "selected" : ""}>Cerrar / Descartar</option>
+        </select>
+        <input class="act-val" placeholder="URL / app (si aplica)" value="${preset.action_value || ""}" />
+        <button type="button" class="btn btn-danger btn-sm act-del">✕</button>
+      `;
+      row.querySelector(".act-del").onclick = () => row.remove();
+      actionsList.appendChild(row);
+    }
+
+    addActionRow({ id: "update_now", label: "Actualizar ahora", action_type: "run_update" });
+    addActionRow({ id: "later", label: "Más tarde", action_type: "dismiss" });
+
+    document.getElementById("add-action-btn").onclick = () => addActionRow();
+
+    resetComposerBtn.onclick = () => {
+      targetTypeEl.value = "all";
+      targetNoticeEl.value = "";
+      targetActionEl.value = "";
+      composerTitle.textContent = "Nuevo aviso global";
+      resetComposerBtn.classList.add("hidden");
+    };
+
+    function segmentFollowUp(notice, mode, actionId = "") {
+      targetTypeEl.value = mode;
+      targetNoticeEl.value = notice.id;
+      targetActionEl.value = actionId;
+      document.getElementById("title").value = mode === "not_clicked"
+        ? `Recordatorio: ${notice.title}`
+        : `Seguimiento: ${notice.title}`;
+      document.getElementById("markdown_body").value = notice.markdown_body;
+      document.getElementById("image_url").value = notice.image_url || "";
+      composerTitle.textContent = mode === "not_clicked"
+        ? `Repetir solo a quienes NO clicaron "${notice.title}"`
+        : `Enviar a quienes clicaron "${actionId}" en "${notice.title}"`;
+      resetComposerBtn.classList.remove("hidden");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    async function loadNotices() {
+      const res = await fetch("/api/admin/notices");
+      if (res.status === 401) { window.location.href = "/login"; return; }
+      const { notices } = await res.json();
+      const box = document.getElementById("notices-container");
+      box.innerHTML = "";
+
+      if (!notices.length) {
+        box.innerHTML = `<div class="card" style="padding:1.5rem;color:var(--muted);text-align:center;">No hay avisos publicados todavía.</div>`;
+        return;
+      }
+
+      for (const n of notices) {
+        const card = document.createElement("div");
+        card.className = "card";
+        card.style.padding = "1.25rem";
+
+        const actionPills = (n.actions || []).map((a) => {
+          const clicks = n.stats.actions[a.id] || 0;
+          return `<span class="stat-pill"><strong>${a.label}</strong> (<code>${a.id}</code>): <strong>${clicks}</strong> clics</span>`;
+        }).join("");
+
+        const segLabel = n.target_type === "not_clicked"
+          ? `<span class="badge badge-amber">Solo NO clicaron (${n.target_notice_id.slice(0, 8)})</span>`
+          : n.target_type === "clicked_action"
+            ? `<span class="badge">Solo clicaron ${n.target_action_id}</span>`
+            : `<span class="badge badge-gray">Todos</span>`;
+
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;">
+            <div>
+              <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem;">
+                <h3 style="font-size:1rem;font-weight:700;">${n.title}</h3>
+                <span class="badge ${n.active ? "badge-green" : "badge-gray"}">${n.active ? "Activo" : "Pausado"}</span>
+                <span class="badge badge-gray">${n.branch}</span>
+                ${segLabel}
+              </div>
+              <p style="font-size:0.84rem;color:#334155;white-space:pre-wrap;">${n.markdown_body}</p>
+              <div style="font-size:0.74rem;color:var(--muted);margin-top:0.35rem;">ID: <code>${n.id}</code></div>
+            </div>
+            <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+              <button class="btn btn-secondary btn-sm btn-repeat-noclick">Repetir a NO clicaron (${n.stats.not_clicked})</button>
+              <button class="btn btn-secondary btn-sm btn-toggle">${n.active ? "Pausar" : "Activar"}</button>
+              <button class="btn btn-danger btn-sm btn-delete">Eliminar</button>
+            </div>
+          </div>
+          <div class="stats-strip">
+            <span class="stat-pill">Vistos: <strong>${n.stats.views}</strong></span>
+            <span class="stat-pill">Clics únicos: <strong>${n.stats.unique_clickers}</strong></span>
+            <span class="stat-pill">Sin clicar: <strong>${n.stats.not_clicked}</strong></span>
+            ${actionPills}
+          </div>
+        `;
+
+        card.querySelector(".btn-repeat-noclick").onclick = () => segmentFollowUp(n, "not_clicked");
+        card.querySelector(".btn-toggle").onclick = async () => {
+          await fetch(`/api/admin/notices/${encodeURIComponent(n.id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ active: !n.active })
+          });
+          loadNotices();
+        };
+        card.querySelector(".btn-delete").onclick = async () => {
+          if (!confirm("¿Eliminar este aviso y sus métricas?")) return;
+          await fetch(`/api/admin/notices/${encodeURIComponent(n.id)}`, { method: "DELETE" });
+          loadNotices();
+        };
+
+        box.appendChild(card);
+      }
+    }
+
+    document.getElementById("notice-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const actions = [...actionsList.querySelectorAll(".action-row")].map((row, idx) => ({
+        id: row.querySelector(".act-id").value.trim(),
+        label: row.querySelector(".act-label").value.trim(),
+        action_type: row.querySelector(".act-type").value,
+        action_value: row.querySelector(".act-val").value.trim(),
+        style: idx === 0 ? "primary" : "secondary"
+      }));
+
+      const expRaw = document.getElementById("expires_hours").value.trim();
+      const payload = {
+        title: document.getElementById("title").value.trim(),
+        markdown_body: document.getElementById("markdown_body").value.trim(),
+        image_url: document.getElementById("image_url").value.trim(),
+        branch: document.getElementById("branch").value,
+        expires_hours: expRaw ? Number(expRaw) : null,
+        target_type: targetTypeEl.value,
+        target_notice_id: targetNoticeEl.value.trim(),
+        target_action_id: targetActionEl.value.trim(),
+        actions
+      };
+
+      const res = await fetch("/api/admin/notices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        document.getElementById("notice-form").reset();
+        resetComposerBtn.click();
+        loadNotices();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert(err.error || "Error al publicar");
+      }
+    };
+
+    document.getElementById("refresh-btn").onclick = loadNotices;
+    document.getElementById("logout-btn").onclick = async () => {
+      await fetch("/api/logout", { method: "POST" });
+      window.location.href = "/login";
+    };
+
+    loadNotices();
+  </script>
+</body>
+</html>

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Acceder a Pulsar OS Notices</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div style="display:flex;align-items:center;justify-content:center;min-height:100vh;padding:1.5rem;">
+    <div style="width:100%;max-width:390px;">
+      <div style="text-align:center;margin-bottom:1.75rem;">
+        <img src="https://hosted.inled.es/inled-logo-full.png" alt="Inled" style="height:44px;" />
+      </div>
+
+      <div class="card" style="padding:2rem;">
+        <div style="text-align:center;margin-bottom:1.5rem;">
+          <h1 style="font-size:1.25rem;font-weight:700;margin-bottom:0.25rem;">Acceso Restringido</h1>
+          <p style="font-size:0.875rem;color:#64748b;">Panel global de avisos para Pulsar OS.</p>
+        </div>
+
+        <form id="login-form" style="display:flex;flex-direction:column;gap:1.2rem;">
+          <div class="form-group">
+            <label for="password">Contraseña</label>
+            <input type="password" id="password" name="password" required autofocus placeholder="••••••••" />
+          </div>
+
+          <div style="display:flex;justify-content:center;">
+            <altcha-widget
+              challengeurl="/api/altcha"
+              auto="off"
+              name="altcha"
+            ></altcha-widget>
+          </div>
+
+          <button type="submit" id="login-btn" class="btn btn-primary w-full">
+            Entrar
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          </button>
+        </form>
+
+        <div id="error-message" class="hidden" style="margin-top:1rem;padding:0.75rem;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:10px;font-size:0.8125rem;text-align:center;font-weight:600;">
+          Credenciales incorrectas.
+        </div>
+      </div>
+
+      <footer style="text-align:center;margin-top:1.75rem;font-size:0.75rem;color:#94a3b8;">
+        Pulsar OS Notices · Inled Group
+      </footer>
+    </div>
+  </div>
+
+  <script src="/altcha.min.js" defer></script>
+  <script>
+    const form = document.getElementById("login-form");
+    const errorBox = document.getElementById("error-message");
+    const btn = document.getElementById("login-btn");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errorBox.classList.add("hidden");
+
+      const password = document.getElementById("password").value;
+      const altchaInput = form.querySelector('input[name="altcha"]');
+      if (!altchaInput || !altchaInput.value) {
+        errorBox.textContent = "Debes completar la verificación ALTCHA.";
+        errorBox.classList.remove("hidden");
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = "Verificando...";
+
+      try {
+        const res = await fetch("/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password, altchaToken: altchaInput.value })
+        });
+        if (res.ok) {
+          window.location.href = "/";
+        } else {
+          const data = await res.json().catch(() => ({}));
+          errorBox.textContent = data.error || "Credenciales incorrectas.";
+          errorBox.classList.remove("hidden");
+        }
+      } catch {
+        errorBox.textContent = "Error de conexión.";
+        errorBox.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Entrar";
+      }
+    });
+  </script>
+</body>
+</html>
