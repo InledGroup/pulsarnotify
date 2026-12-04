@@ -22,13 +22,39 @@ interface NoticeRow {
   markdown_body: string;
   image_url: string;
   actions_json: string;
-  target_type: "all" | "not_clicked" | "clicked_action";
+  target_type: "all" | "not_clicked" | "clicked_action" | "test_device";
   target_notice_id: string;
   target_action_id: string;
+  test_device_id: string;
+  os_type: "all" | "arch" | "debian";
+  version_rule: "all" | "lte" | "neq" | "eq";
+  target_version: string;
   branch: string;
   active: number;
   created_at: number;
   expires_at: number | null;
+}
+
+function compareVersions(a: string, b: string): number {
+  const pa = a.split(/[^0-9]+/).filter(Boolean).map(Number);
+  const pb = b.split(/[^0-9]+/).filter(Boolean).map(Number);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (va < vb) return -1;
+    if (va > vb) return 1;
+  }
+  return 0;
+}
+
+function matchesVersion(osVersion: string, rule: string, target: string): boolean {
+  if (!rule || rule === "all" || !target) return true;
+  if (!osVersion) return false;
+  if (rule === "lte") return compareVersions(osVersion, target) <= 0;
+  if (rule === "neq") return osVersion !== target && compareVersions(osVersion, target) !== 0;
+  if (rule === "eq") return osVersion === target || compareVersions(osVersion, target) === 0;
+  return true;
 }
 
 function json(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
@@ -96,6 +122,8 @@ export default {
     if (pathname === "/v1/notices/pending" && request.method === "GET") {
       const deviceId = (url.searchParams.get("device_id") || "").trim();
       const branch = (url.searchParams.get("branch") || "stable").trim();
+      const osType = (url.searchParams.get("os_type") || "arch").trim().toLowerCase();
+      const osVersion = (url.searchParams.get("version") || "").trim();
       if (!deviceId || deviceId.length < 8 || deviceId.length > 128) {
         return json({ error: "Valid device_id required" }, 400);
       }
@@ -106,9 +134,10 @@ export default {
          WHERE active = 1
            AND (expires_at IS NULL OR expires_at > ?)
            AND (branch = 'all' OR branch = ?)
+           AND (os_type = 'all' OR os_type = ?)
          ORDER BY created_at DESC`
       )
-        .bind(now, branch)
+        .bind(now, branch, osType)
         .all<NoticeRow>();
 
       const { results: devEvents } = await env.DB.prepare(
@@ -134,7 +163,13 @@ export default {
       for (const n of notices) {
         if (handledNotices.has(n.id)) continue;
 
-        if (n.target_type === "not_clicked" && n.target_notice_id) {
+        if (!matchesVersion(osVersion, n.version_rule, n.target_version)) {
+          continue;
+        }
+
+        if (n.target_type === "test_device") {
+          if (!n.test_device_id || n.test_device_id !== deviceId) continue;
+        } else if (n.target_type === "not_clicked" && n.target_notice_id) {
           const prevClicks = clickedByNotice.get(n.target_notice_id);
           if (n.target_action_id) {
             if (prevClicks?.has(n.target_action_id)) continue;
@@ -274,9 +309,13 @@ export default {
           markdown_body?: string;
           image_url?: string;
           actions?: NoticeAction[];
-          target_type?: "all" | "not_clicked" | "clicked_action";
+          target_type?: "all" | "not_clicked" | "clicked_action" | "test_device";
           target_notice_id?: string;
           target_action_id?: string;
+          test_device_id?: string;
+          os_type?: "all" | "arch" | "debian";
+          version_rule?: "all" | "lte" | "neq" | "eq";
+          target_version?: string;
           branch?: string;
           expires_hours?: number | null;
         } | null;
@@ -292,8 +331,8 @@ export default {
         const actions = Array.isArray(body.actions) ? body.actions : [];
 
         await env.DB.prepare(
-          `INSERT INTO notices (id, title, markdown_body, image_url, actions_json, target_type, target_notice_id, target_action_id, branch, active, created_at, expires_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+          `INSERT INTO notices (id, title, markdown_body, image_url, actions_json, target_type, target_notice_id, target_action_id, test_device_id, os_type, version_rule, target_version, branch, active, created_at, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
         )
           .bind(
             id,
@@ -304,6 +343,10 @@ export default {
             body.target_type || "all",
             (body.target_notice_id || "").trim(),
             (body.target_action_id || "").trim(),
+            (body.test_device_id || "").trim(),
+            (body.os_type || "all").trim(),
+            (body.version_rule || "all").trim(),
+            (body.target_version || "").trim(),
             (body.branch || "all").trim(),
             now,
             expiresAt
@@ -316,7 +359,14 @@ export default {
       const matchPatch = pathname.match(/^\/api\/admin\/notices\/([^/]+)$/);
       if (matchPatch && request.method === "PATCH") {
         const id = decodeURIComponent(matchPatch[1]);
-        const body = (await request.json().catch(() => null)) as { active?: boolean } | null;
+        const body = (await request.json().catch(() => null)) as { active?: boolean; promote_to_all?: boolean } | null;
+        if (body?.promote_to_all) {
+          await env.DB.prepare(
+            `UPDATE notices SET target_type = 'all', test_device_id = '', active = 1 WHERE id = ?`
+          )
+            .bind(id)
+            .run();
+        }
         if (typeof body?.active === "boolean") {
           await env.DB.prepare(`UPDATE notices SET active = ? WHERE id = ?`).bind(body.active ? 1 : 0, id).run();
         }
